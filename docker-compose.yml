@@ -1,0 +1,83 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: rustify
+      POSTGRES_PASSWORD: rustify
+      POSTGRES_DB: rustify
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations/0001_initial_schema.sql:/docker-entrypoint-initdb.d/0001_initial_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rustify"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ai-engine:
+    build:
+      context: ./ai-engine
+    env_file:
+      - .env
+    environment:
+      AI_HOST: 0.0.0.0
+      AI_PORT: 8090
+      LANGGRAPH_CHECKPOINT_DB: /data/checkpoints/rustify.sqlite
+      CARGO_RUNNER_URL: http://backend:8080
+    ports:
+      - "8090:8090"
+    volumes:
+      - workspaces:/tmp/rustify-workspaces
+      - checkpoints:/data/checkpoints
+
+  backend:
+    build:
+      context: ./backend
+    env_file:
+      - .env
+    environment:
+      BACKEND_HOST: 0.0.0.0
+      BACKEND_PORT: 8080
+      DATABASE_URL: postgres://rustify:rustify@postgres:5432/rustify
+      REDIS_URL: redis://redis:6379
+      AI_ENGINE_URL: http://ai-engine:8090
+      WORKSPACES_DIR: /tmp/rustify-workspaces
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-engine:
+        condition: service_started
+    volumes:
+      - workspaces:/tmp/rustify-workspaces
+
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8080
+      NEXT_PUBLIC_API_URL: http://localhost:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  workspaces:
+  checkpoints:
